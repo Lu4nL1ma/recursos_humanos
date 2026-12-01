@@ -5,7 +5,6 @@ from app_leao.views import (
     recursos_humanos,
     auditoria_views,
     holerite_views,
-    fatura_views
 
 )
 
