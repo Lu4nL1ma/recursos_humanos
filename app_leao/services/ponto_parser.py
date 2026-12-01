@@ -1,7 +1,9 @@
 import io
 import re
 import unicodedata
+import calendar
 from datetime import datetime
+from collections import Counter
 import pandas as pd
 
 def remover_acentos(texto):
@@ -13,8 +15,8 @@ def remover_acentos(texto):
 def ler_e_auditar_planilha_ponto(file_source):
     """
     Parser avançado para auditoria de ponto da Leão Azul Webstore.
-    Aplica validações de conformidade, constrói a Matriz Semanal de Escala (7 Dias)
-    e consolida o Resumo Agregado Mensal por Unidade com cálculo do V.A.
+    Gera as ocorrências, a matriz semanal e garante a injeção do Gerente/Supervisor
+    em TODAS as unidades no Resumo Agregado com cálculo fixo de Segunda a Sábado.
     """
     if hasattr(file_source, 'read'):
         file_bytes = io.BytesIO(file_source.read())
@@ -379,7 +381,6 @@ def ler_e_auditar_planilha_ponto(file_source):
             colaboradores_lista = []
             for colab_nome, colab_info in sem_dados['colaboradores_map'].items():
                 lista_dias = [colab_info['dias'].get(d['data_str'], {'codigo': 'DESCONHECIDO', 'badge': 'bg-light text-muted', 'texto': '-', 'eh_folga': True}) for d in dias_cab]
-                
                 dias_trabalhados = sum(1 for d in lista_dias if not d.get('eh_folga'))
 
                 colaboradores_lista.append({
@@ -398,21 +399,44 @@ def ler_e_auditar_planilha_ponto(file_source):
             })
 
     # -------------------------------------------------------------------------
-    # ETAPA 4: CONSOLIDAÇÃO DO RESUMO AGREGADO + CÁLCULO DE V.A.
+    # ETAPA 4: CONSOLIDAÇÃO DO RESUMO AGREGADO + GERENTE FIXO POR UNIDADE
     # -------------------------------------------------------------------------
     resumo_agregado_unidades = {}
 
+    # 1. Mês/Ano de referência global do arquivo lido
+    todos_dias_dt = []
+    for c in colaboradores_brutos:
+        for d in c['dias']:
+            if 'dt_obj' in d and d.get('dt_obj'):
+                todos_dias_dt.append(d['dt_obj'].strftime('%m/%Y'))
+
+    mes_referencia = Counter(todos_dias_dt).most_common(1)[0][0] if todos_dias_dt else datetime.now().strftime('%m/%Y')
+    m_str, a_str = mes_referencia.split('/')
+    mes_num, ano_num = int(m_str), int(a_str)
+    _, num_dias_mes = calendar.monthrange(ano_num, mes_num)
+
+    # Dias de Segunda a Sábado no mês
+    dias_seg_sab_gerente = sum(
+        1 for dia in range(1, num_dias_mes + 1)
+        if datetime(ano_num, mes_num, dia).weekday() != 6  # 6 = Domingo
+    )
+    folgas_domingo_gerente = num_dias_mes - dias_seg_sab_gerente
+
+    # Processa os colaboradores lidos na planilha
+    unidades_encontradas = set()
     for c in colaboradores_brutos:
         unidade = c['unidade']
+        unidades_encontradas.add(unidade)
         nome_colab = c['nome']
         cargo_colab = c['cargo']
 
         if unidade not in resumo_agregado_unidades:
             resumo_agregado_unidades[unidade] = []
 
-        # Deduplicação por data_str
         dias_unicos_map = {}
         for d in c['dias']:
+            if d['dt_obj'].strftime('%m/%Y') != mes_referencia:
+                continue
             data_k = d['data_str']
             if data_k not in dias_unicos_map or d['teve_trabalho']:
                 dias_unicos_map[data_k] = d
@@ -421,12 +445,10 @@ def ler_e_auditar_planilha_ponto(file_source):
         total_dias_trabalhados = sum(1 for d in dias_unicos_map.values() if d['teve_trabalho'])
         total_folgas = sum(1 for d in dias_unicos_map.values() if d['status_is_folga'] and not d['teve_trabalho'])
 
-        # R$ 20/dia para Aeroporto e R$ 17/dia para as demais unidades
-        valor_diaria_va = 20.00 if 'AEROPORTO' in unidade.upper() else 17.00
+        valor_diaria_va = 20.00 if 'LEAO AZUL WEBSTORE 02-00' in unidade.upper() else 17.00
         valor_total_va = total_dias_trabalhados * valor_diaria_va
 
         inc_colab = next((r['inconsistencias'] for r in resultados_auditoria if r['nome'] == nome_colab), [])
-        total_ocorrencias = len(inc_colab)
 
         resumo_agregado_unidades[unidade].append({
             'nome': nome_colab,
@@ -436,10 +458,84 @@ def ler_e_auditar_planilha_ponto(file_source):
             'total_dias_periodo': total_dias_registrados,
             'valor_diaria_va': valor_diaria_va,
             'valor_total_va': valor_total_va,
-            'total_ocorrencias': total_ocorrencias
+            'total_ocorrencias': len(inc_colab),
+            'eh_gerente': False
         })
 
+    # 2. INJEÇÃO DO GERENTE/SUPERVISOR FIXO EM TODAS AS UNIDADES
+    # Tenta consultar os gerentes cadastrados no banco Django (se disponível)
+    gerentes_banco_map = {}
+    try:
+        from app_leao.models import Colaborador
+        gerentes_qs = Colaborador.objects.filter(
+            cargo__icontains='GERENTE'
+        ) | Colaborador.objects.filter(cargo__icontains='SUPERVISO')
+        for g in gerentes_qs:
+            gerentes_banco_map[g.unidade.upper()] = g.nome
+    except Exception:
+        pass
+
+    for unid in unidades_encontradas:
+        if unid not in resumo_agregado_unidades:
+            resumo_agregado_unidades[unid] = []
+
+        # Verifica se já existe algum gerente inserido na unidade
+        tem_gerente = any(c.get('eh_gerente') for c in resumo_agregado_unidades[unid])
+
+        if not tem_gerente:
+            nome_gerente_oficial = gerentes_banco_map.get(
+                unid.upper(), 
+                f"GERENTE / SUPERVISÃO ({unid})"
+            )
+            valor_diaria_va = 20.00 if 'AEROPORTO' in unid.upper() else 17.00
+            valor_total_va = dias_seg_sab_gerente * valor_diaria_va
+
+            resumo_agregado_unidades[unid].append({
+                'nome': nome_gerente_oficial,
+                'cargo': 'GERENTE DE LOJA',
+                'total_dias_trabalhados': dias_seg_sab_gerente,
+                'total_folgas': folgas_domingo_gerente,
+                'total_dias_periodo': num_dias_mes,
+                'valor_diaria_va': valor_diaria_va,
+                'valor_total_va': valor_total_va,
+                'total_ocorrencias': 0,
+                'eh_gerente': True
+            })
+
+    # Ordena com o Gerente sempre no topo de cada loja
     for unid in resumo_agregado_unidades:
-        resumo_agregado_unidades[unid] = sorted(resumo_agregado_unidades[unid], key=lambda x: x['nome'])
+        resumo_agregado_unidades[unid] = sorted(
+            resumo_agregado_unidades[unid], 
+            key=lambda x: (not x['eh_gerente'], x['nome'])
+        )
 
     return resultados_auditoria, matriz_escala_formatada, resumo_agregado_unidades
+
+def gerar_relatorio_email_gerente(unidade, relatorio_colaboradores):
+    """
+    Gera o texto formatado do relatório de ocorrências para ser enviado ao gerente da unidade.
+    """
+    colabs_unidade = [c for c in relatorio_colaboradores if c.get('unidade') == unidade]
+    colabs_com_erro = [c for c in colabs_unidade if c.get('total_inconsistencias', 0) > 0]
+
+    texto = f"Olá, Gerência ({unidade}).\n\n"
+    texto += f"Segue o resumo da auditoria do espelho de ponto referente à sua unidade:\n"
+    texto += f"• Total de colaboradores analisados: {len(colabs_unidade)}\n"
+    texto += f"• Colaboradores com pendências/ocorrências: {len(colabs_com_erro)}\n\n"
+    texto += "--------------------------------------------------\n"
+    texto += "DETALHAMENTO DE OCORRÊNCIAS POR COLABORADOR\n"
+    texto += "--------------------------------------------------\n\n"
+
+    if not colabs_com_erro:
+        texto += "Parabéns! Nenhuma ocorrência ou divergência foi encontrada na sua unidade.\n"
+    else:
+        for c in colabs_com_erro:
+            texto += f"👤 Colaborador: {c['nome']} ({c.get('cargo', 'Cargo N/I')})\n"
+            texto += f"   Total de Ocorrências: {c['total_inconsistencias']}\n"
+            for inc in c['inconsistencias']:
+                texto += f"   - [{inc['dia']}] {inc['tipo']}: {inc['detalhe']}\n"
+            texto += "\n"
+
+    texto += "\nSolicitamos que entre em contato com os colaboradores listados para alinhamento e regularização do ponto.\n"
+    texto += "\nAtenciosamente,\nEquipe de RH / LeãoFin"
+    return texto

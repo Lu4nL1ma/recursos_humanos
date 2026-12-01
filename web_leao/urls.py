@@ -4,7 +4,9 @@ from app_leao.views import (
     core,
     recursos_humanos,
     auditoria_views,
-    holerite_views
+    holerite_views,
+    fatura_views
+
 )
 
 urlpatterns = [

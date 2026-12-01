@@ -35,6 +35,12 @@
         .table-matriz .col-dia {
             width: 10%;
         }
+        .bg-gerente-subtle {
+            background-color: #f8f9fa;
+        }
+        .celula-trabalho {
+            transition: opacity 0.2s ease;
+        }
     </style>
 </head>
 <body class="bg-light">
@@ -55,6 +61,17 @@
 
     <div class="container py-4">
         
+        <!-- MENSAGENS DE FEEDBACK -->
+        {% if messages %}
+            {% for message in messages %}
+                <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %} alert-dismissible fade show shadow-sm mb-4" role="alert">
+                    <i class="bi {% if message.tags == 'success' %}bi-check-circle-fill me-2{% else %}bi-exclamation-triangle-fill me-2{% endif %}"></i>
+                    {{ message }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+            {% endfor %}
+        {% endif %}
+
         <!-- Cabeçalho Principal -->
         <div class="d-flex align-items-center justify-content-between pb-3 mb-4 border-bottom">
             <div>
@@ -110,19 +127,17 @@
             <!-- ABA 1: LISTA DE OCORRÊNCIAS -->
             <div class="tab-pane fade show active" id="tab-ocorrencias" role="tabpanel">
                 
-                <!-- BARRA DE FILTROS DIRETA -->
+                <!-- BARRA DE FILTROS -->
                 <div class="card border-0 shadow-sm mb-4">
                     <div class="card-body p-3 bg-white rounded">
                         <div class="row g-2 align-items-center">
                             
-                            <!-- Busca por Nome -->
                             <div class="col-md-3">
                                 <label class="form-label small fw-bold text-muted mb-1"><i class="bi bi-search me-1"></i>Colaborador</label>
                                 <input type="text" id="filtroNome" class="form-control form-control-sm" placeholder="Buscar por nome..." oninput="aplicarFiltros()">
                             </div>
 
-                            <!-- Unidade -->
-                            <div class="col-md-3">
+                            <div class="col-md-2">
                                 <label class="form-label small fw-bold text-muted mb-1"><i class="bi bi-geo-alt me-1"></i>Unidade</label>
                                 <select id="filtroUnidade" class="form-select form-select-sm" onchange="aplicarFiltros()">
                                     <option value="">Todas as Unidades</option>
@@ -132,7 +147,6 @@
                                 </select>
                             </div>
 
-                            <!-- Tipo de Problema -->
                             <div class="col-md-3">
                                 <label class="form-label small fw-bold text-muted mb-1"><i class="bi bi-filter-circle me-1"></i>Problema Específico</label>
                                 <select id="filtroDivergencia" class="form-select form-select-sm" onchange="aplicarFiltros()">
@@ -143,13 +157,19 @@
                                 </select>
                             </div>
 
-                            <!-- Exibir Apenas com Problemas -->
-                            <div class="col-md-3">
+                            <div class="col-md-2">
                                 <label class="form-label small fw-bold text-muted mb-1"><i class="bi bi-eye me-1"></i>Exibição</label>
                                 <select id="filtroStatus" class="form-select form-select-sm" onchange="aplicarFiltros()">
                                     <option value="pendente">Apenas com Problemas</option>
                                     <option value="">Mostrar Todos (Inc. Conformes)</option>
                                 </select>
+                            </div>
+
+                            <div class="col-md-2 text-end">
+                                <label class="form-label d-block small fw-bold text-muted mb-1">&nbsp;</label>
+                                <button type="button" class="btn btn-sm btn-outline-danger w-100 fw-bold" data-bs-toggle="modal" data-bs-target="#modalNotificarGerente">
+                                    <i class="bi bi-send-exclamation me-1"></i> Cobrar Gerente
+                                </button>
                             </div>
 
                         </div>
@@ -162,6 +182,7 @@
                     <div class="accordion-item mb-3 border-0 shadow-sm rounded overflow-hidden item-colaborador card-colaborador" 
                          data-nome="{{ c.nome|lower }}"
                          data-unidade="{{ c.unidade }}"
+                         data-cargo="{{ c.cargo|default:'Cargo N/I' }}"
                          data-status="{% if c.total_inconsistencias > 0 %}pendente{% else %}conforme{% endif %}"
                          data-divergencias="{% for inc in c.inconsistencias %}{{ inc.tipo }}|{% endfor %}">
                         
@@ -169,8 +190,10 @@
                             <button class="accordion-button collapsed py-3 px-4 bg-white" type="button" data-bs-toggle="collapse" data-bs-target="#collapse{{ forloop.counter }}">
                                 <div class="row w-100 align-items-center pe-2">
                                     <div class="col-md-6">
-                                        <span class="fw-bold text-dark fs-6 d-block">{{ c.nome }}</span>
-                                        <small class="text-muted"><i class="bi bi-geo-alt me-1"></i>{{ c.unidade|default:"Leão Azul" }} • {{ c.cargo|default:"Cargo N/I" }}</small>
+                                        <span class="fw-bold text-dark fs-6 d-block colab-nome-display">{{ c.nome }}</span>
+                                        <small class="text-muted">
+                                            <i class="bi bi-geo-alt me-1"></i>{{ c.unidade|default:"Leão Azul" }} &bull; {{ c.cargo|default:"Cargo N/I" }}
+                                        </small>
                                     </div>
                                     <div class="col-md-6 text-end">
                                         {% if c.total_inconsistencias == 0 %}
@@ -190,6 +213,14 @@
                         <div id="collapse{{ forloop.counter }}" class="accordion-collapse collapse" data-bs-parent="#accordionAuditoria">
                             <div class="accordion-body bg-light-subtle p-3 border-top">
                                 {% if c.inconsistencias %}
+                                    <!-- BOTÃO DE CÓPIA INDIVIDUAL POR COLABORADOR -->
+                                    <div class="d-flex justify-content-between align-items-center mb-2">
+                                        <span class="small text-muted fw-bold"><i class="bi bi-list-task me-1"></i>Ocorrências Registradas</span>
+                                        <button type="button" class="btn btn-sm btn-outline-success fw-bold py-1 px-3" onclick="copiarOcorrenciasColaborador(this)">
+                                            <i class="bi bi-clipboard-data me-1"></i> Copiar Ocorrências (Excel)
+                                        </button>
+                                    </div>
+
                                     <div class="table-responsive">
                                         <table class="table table-hover table-bordered align-middle mb-0 bg-white shadow-sm rounded">
                                             <thead class="table-dark">
@@ -203,16 +234,16 @@
                                             <tbody>
                                                 {% for inc in c.inconsistencias %}
                                                 <tr class="linha-inconsistencia" data-tipo-inc="{{ inc.tipo }}">
-                                                    <td class="fw-bold text-dark">
+                                                    <td class="fw-bold text-dark celula-dia">
                                                         <i class="bi bi-calendar-event text-danger me-2"></i>{{ inc.dia }}
                                                     </td>
-                                                    <td>
+                                                    <td class="celula-tipo">
                                                         <span class="fw-bold text-dark">{{ inc.tipo }}</span>
                                                     </td>
-                                                    <td class="text-secondary small">{{ inc.detalhe }}</td>
-                                                    <td class="text-center">
+                                                    <td class="text-secondary small celula-detalhe">{{ inc.detalhe }}</td>
+                                                    <td class="text-center celula-acao">
                                                         {% if 'Provável Folga' in inc.tipo or 'Rodízio' in inc.tipo or 'Escala Alternada' in inc.tipo %}
-                                                            <span class="badge bg-info text-dark px-2 py-1"><i class="bi bi-question-circle me-1"></i>Checar Rodízio</span>
+                                                            <span class="badge bg-info text-dark px-2 py-1">Checar Rodízio</span>
                                                         {% elif inc.nivel == 'ERRO' %}
                                                             <span class="badge bg-danger px-2 py-1">Ajustar Ponto</span>
                                                         {% else %}
@@ -240,12 +271,10 @@
             <!-- ABA 2: MATRIZ DE ESCALA SEMANAL POR UNIDADE -->
             <div class="tab-pane fade" id="tab-matriz" role="tabpanel">
                 
-                <!-- PAINEL DE CONTROLE DA MATRIZ -->
                 <div class="card border-0 shadow-sm mb-4">
                     <div class="card-body p-3 bg-white rounded">
                         <div class="row g-3 align-items-center">
                             
-                            <!-- Unidade -->
                             <div class="col-md-5">
                                 <label class="form-label small fw-bold text-muted mb-1"><i class="bi bi-geo-alt-fill text-primary me-1"></i>Selecione a Unidade:</label>
                                 <select id="seletorUnidadeMatriz" class="form-select form-select-sm fw-semibold" onchange="popularSemanasMatriz()">
@@ -255,15 +284,12 @@
                                 </select>
                             </div>
 
-                            <!-- Semana -->
                             <div class="col-md-5">
                                 <label class="form-label small fw-bold text-muted mb-1"><i class="bi bi-calendar3 me-1"></i>Selecione a Semana:</label>
                                 <select id="seletorSemanaMatriz" class="form-select form-select-sm fw-semibold" onchange="atualizarMatrizExibida()">
-                                    <!-- Populado via JavaScript -->
                                 </select>
                             </div>
 
-                            <!-- Botão Filtro Apenas Folgas -->
                             <div class="col-md-2 text-end">
                                 <label class="form-label d-block small fw-bold text-muted mb-1">&nbsp;</label>
                                 <button type="button" id="btnFiltroApenasFolgas" class="btn btn-sm btn-outline-secondary w-100" onclick="alternarVisaoFolgas()">
@@ -275,7 +301,6 @@
                     </div>
                 </div>
 
-                <!-- LEGENDA DA MATRIZ -->
                 <div class="d-flex align-items-center justify-content-center gap-2 mb-3 bg-white p-2 rounded shadow-sm border flex-wrap">
                     <span class="fw-bold small me-2 text-muted">Legenda:</span>
                     <span class="badge bg-success px-2 py-1">Horário Trabalhado</span>
@@ -285,7 +310,6 @@
                     <span class="badge bg-danger px-2 py-1">Falta / Incompleto</span>
                 </div>
 
-                <!-- BLOCOS DAS MATRIZES SEMANAIS -->
                 {% for unid_nome, semanas_lista in matriz_escala.items %}
                     {% for sem in semanas_lista %}
                     <div class="card border-0 shadow-sm mb-4 bloco-matriz-semanal" 
@@ -362,7 +386,7 @@
 
             </div>
 
-            <!-- ABA 3: RESUMO AGREGADO DO MÊS E CÁLCULO DE V.A. POR UNIDADE -->
+            <!-- ABA 3: RESUMO AGREGADO DO MÊS E V.A. -->
             <div class="tab-pane fade" id="tab-agregado" role="tabpanel">
                 
                 <div class="card border-0 shadow-sm mb-4">
@@ -378,11 +402,14 @@
                                     {% endfor %}
                                 </select>
                             </div>
+                            <div class="col-md-6 text-end">
+                                <small class="text-muted d-block"><i class="bi bi-info-circle me-1"></i><strong>Regra V.A.:</strong> Aeroporto (R$ 20/dia) &bull; Demais (R$ 17/dia)</small>
+                                <small class="text-muted d-block"><i class="bi bi-shield-check me-1"></i><strong>Gerência:</strong> Escala fixa pré-calculada (Segunda a Sábado).</small>
+                            </div>
                         </div>
                     </div>
                 </div>
 
-                <!-- TABELAS AGREGADAS POR UNIDADE -->
                 {% for unid_nome, lista_colab in resumo_agregado.items %}
                 <div class="card border-0 shadow-sm mb-4 bloco-agregado-unidade" data-unidade-agregada="{{ unid_nome }}">
                     <div class="card-header bg-dark text-white fw-bold d-flex align-items-center justify-content-between py-2 px-3">
@@ -399,20 +426,27 @@
                                         <th class="text-center">Dias Trabalhados</th>
                                         <th class="text-center">Diária V.A.</th>
                                         <th class="text-center bg-success-subtle text-success fw-bold">Total V.A. a Pagar</th>
-                                        <th class="text-center">Dias Folga / DSR</th>
-                                        <th class="text-center">Ocorrências</th>
+                                        <th class="text-center">Folgas / DSR</th>
+                                        <th class="text-center">Status Ponto</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {% for c in lista_colab %}
-                                    <tr>
+                                    <tr {% if c.eh_gerente %}class="table-light"{% endif %}>
                                         <td class="ps-3 fw-bold text-dark">
-                                            <i class="bi bi-person me-2 text-secondary"></i>{{ c.nome }}
+                                            {% if c.eh_gerente %}
+                                                <i class="bi bi-person-badge-fill text-primary me-2" title="Gerência / Escala Fixa"></i>
+                                            {% else %}
+                                                <i class="bi bi-person me-2 text-secondary"></i>
+                                            {% endif %}
+                                            {{ c.nome }}
                                         </td>
-                                        <td><span class="text-muted small">{{ c.cargo|default:"-" }}</span></td>
+                                        <td>
+                                            <span class="text-muted small">{{ c.cargo|default:"-" }}</span>
+                                        </td>
                                         <td class="text-center">
-                                            <span class="badge bg-primary px-3 py-2 fs-7 fw-bold">
-                                                <i class="bi bi-calendar-check me-1"></i>{{ c.total_dias_trabalhados }} dias
+                                            <span class="badge {% if c.eh_gerente %}bg-secondary-subtle text-dark border{% else %}bg-primary{% endif %} px-3 py-2 fs-7 fw-bold">
+                                                {{ c.total_dias_trabalhados }} dias
                                             </span>
                                         </td>
                                         <td class="text-center fw-semibold text-muted">
@@ -423,13 +457,15 @@
                                                 R$ {{ c.valor_total_va|floatformat:2 }}
                                             </span>
                                         </td>
-                                        <td class="text-center">
-                                            <span class="badge bg-secondary px-3 py-2 fs-7">
-                                                {{ c.total_folgas }} dias
-                                            </span>
+                                        <td class="text-center text-muted fs-7">
+                                            {{ c.total_folgas }} dias
                                         </td>
                                         <td class="text-center">
-                                            {% if c.total_ocorrencias > 0 %}
+                                            {% if c.eh_gerente %}
+                                                <span class="badge bg-light text-muted border px-3 py-2 fs-7 fw-normal">
+                                                    Sem Ponto
+                                                </span>
+                                            {% elif c.total_ocorrencias > 0 %}
                                                 <span class="badge bg-danger px-3 py-2 fs-7">
                                                     <i class="bi bi-exclamation-triangle me-1"></i>{{ c.total_ocorrencias }} alarme(s)
                                                 </span>
@@ -452,6 +488,43 @@
 
         </div>
 
+        <!-- MODAL DE ENVIO DE E-MAIL -->
+        <div class="modal fade" id="modalNotificarGerente" tabindex="-1" aria-hidden="true">
+            <div class="modal-dialog">
+                <div class="modal-content">
+                    <form method="POST">
+                        {% csrf_token %}
+                        <div class="modal-header bg-dark text-white">
+                            <h5 class="modal-title fs-6 fw-bold">
+                                <i class="bi bi-send-exclamation me-2 text-danger"></i>Cobrar Gerente de Loja
+                            </h5>
+                            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                        </div>
+                        <div class="modal-body">
+                            <p class="small text-muted mb-3">
+                                Selecione a unidade abaixo para disparar automaticamente o relatório das ocorrências de ponto para o e-mail do gerente cadastrado no sistema.
+                            </p>
+                            <div class="mb-3">
+                                <label class="form-label fw-bold small">Selecione a Loja / Unidade:</label>
+                                <select name="unidade_notificar" class="form-select" required>
+                                    <option value="">Selecione...</option>
+                                    {% for u in unidades %}
+                                    <option value="{{ u }}">{{ u }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>
+                            <button type="submit" class="btn btn-danger btn-sm fw-bold">
+                                <i class="bi bi-envelope-paper me-1"></i> Disparar E-mail
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+
         {% else %}
         <!-- Estado Inicial -->
         <div class="text-center py-5 border-0 bg-white rounded shadow-sm my-4">
@@ -465,12 +538,12 @@
 
     </div>
 
-    <!-- Scripts de Filtro e Interação -->
+    <!-- Scripts Bootstrap e Filtros -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script>
         function aplicarFiltros() {
             const rawNome = document.getElementById('filtroNome').value.toLowerCase();
-            const nomeFiltro = rawNome.trim ? rawNome.trim() : rawNome;
+            const nomeFiltro = rawNome.trim();
             const unidadeFiltro = document.getElementById('filtroUnidade').value;
             const divergenciaFiltro = document.getElementById('filtroDivergencia').value;
             const statusFiltro = document.getElementById('filtroStatus').value;
@@ -514,6 +587,60 @@
             });
         }
 
+        // FUNÇÃO DE CÓPIA INDIVIDUAL POR COLABORADOR (EXCEL TSV: NOME, PROBLEMA, DD/MM/YYYY, -, Pendente)
+        function copiarOcorrenciasColaborador(btnElement) {
+            const colab = btnElement.closest('.item-colaborador');
+            if (!colab) return;
+
+            const nomeEl = colab.querySelector('.colab-nome-display');
+            const nome = nomeEl ? nomeEl.textContent.trim() : colab.getAttribute('data-nome');
+
+            const linhasInc = colab.querySelectorAll('.linha-inconsistencia');
+            const linhasExportacao = [];
+
+            let totalLinhas = 0;
+            linhasInc.forEach(linha => {
+                if (linha.style.display !== 'none') {
+                    let diaBruto = linha.querySelector('.celula-dia') ? linha.querySelector('.celula-dia').textContent.trim() : '';
+                    
+                    // 1. Remove o dia da semana no final (ex: "13/10/26 ter" ou "13/10/2026 (Seg)" -> "13/10/26")
+                    let diaLimpo = diaBruto.replace(/\s*\([^)]*\)/g, '').replace(/\s+[a-zA-ZáàâãéèêíïóôõöúçÑñ]+$/i, '').trim();
+                    
+                    // 2. Se o ano estiver com 2 dígitos (ex: /26), converte para 4 dígitos (ex: /2026)
+                    diaLimpo = diaLimpo.replace(/\/(\d{2})$/, '/20$1');
+
+                    const tipo = linha.querySelector('.celula-tipo') ? linha.querySelector('.celula-tipo').textContent.trim() : '';
+
+                    // Ordem final: Nome, Problema, Data (13/10/2026), "-", Pendente
+                    linhasExportacao.push([nome, tipo, diaLimpo, '-', 'Pendente'].join('\t'));
+                    totalLinhas++;
+                }
+            });
+
+            if (totalLinhas === 0) {
+                alert('Nenhuma ocorrência para copiar deste colaborador.');
+                return;
+            }
+
+            const textoFormatado = linhasExportacao.join('\n');
+
+            navigator.clipboard.writeText(textoFormatado).then(() => {
+                const textoOriginal = btnElement.innerHTML;
+                btnElement.classList.remove('btn-outline-success');
+                btnElement.classList.add('btn-success');
+                btnElement.innerHTML = `<i class="bi bi-check2-all me-1"></i> Copiado (${totalLinhas})!`;
+
+                setTimeout(() => {
+                    btnElement.classList.remove('btn-success');
+                    btnElement.classList.add('btn-outline-success');
+                    btnElement.innerHTML = textoOriginal;
+                }, 2000);
+            }).catch(err => {
+                console.error('Erro ao copiar dados: ', err);
+                alert('Não foi possível copiar para a área de transferência.');
+            });
+        }
+
         function popularSemanasMatriz() {
             const seletorUnid = document.getElementById('seletorUnidadeMatriz');
             const seletorSem = document.getElementById('seletorSemanaMatriz');
@@ -522,16 +649,19 @@
             const unidadeSelecionada = seletorUnid.value;
             seletorSem.innerHTML = '';
 
-            const blocosUnidade = document.querySelectorAll(`.bloco-matriz-semanal[data-unidade-matriz="${unidadeSelecionada}"]`);
+            const blocosUnidade = document.querySelectorAll('.bloco-matriz-semanal');
             
             blocosUnidade.forEach(bloco => {
-                const semIso = bloco.getAttribute('data-semana-iso');
-                const semLabel = bloco.getAttribute('data-semana-label');
-                
-                const opt = document.createElement('option');
-                opt.value = semIso;
-                opt.textContent = semLabel;
-                seletorSem.appendChild(opt);
+                const unid = bloco.getAttribute('data-unidade-matriz');
+                if (unid === unidadeSelecionada) {
+                    const semIso = bloco.getAttribute('data-semana-iso');
+                    const semLabel = bloco.getAttribute('data-semana-label');
+                    
+                    const opt = document.createElement('option');
+                    opt.value = semIso;
+                    opt.textContent = semLabel;
+                    seletorSem.appendChild(opt);
+                }
             });
 
             atualizarMatrizExibida();
@@ -603,6 +733,17 @@
             if (document.getElementById('seletorUnidadeAgregado')) {
                 filtrarAgregadoUnidade();
             }
+
+            const tabElList = document.querySelectorAll('button[data-bs-toggle="pill"]');
+            tabElList.forEach(tabEl => {
+                tabEl.addEventListener('shown.bs.tab', (event) => {
+                    if (event.target.id === 'tab-matriz-tab') {
+                        popularSemanasMatriz();
+                    } else if (event.target.id === 'tab-agregado-tab') {
+                        filtrarAgregadoUnidade();
+                    }
+                });
+            });
         });
     </script>
 </body>
